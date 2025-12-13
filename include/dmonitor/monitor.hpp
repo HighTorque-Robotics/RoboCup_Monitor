@@ -205,7 +205,7 @@ class Monitor {
   cv::Mat frame_to_show;
 
   // Replay
-  std::vector<std::map<size_t, dmsgs::TeamInfo>> replay_container_info_; // 修改：这里的 dmsgs::TeamInfo 现在指向 dmsgs.hpp 中的 struct
+  std::vector<std::map<size_t, dmsgs::TeamInfo>> replay_container_info_; 
   std::vector<size_t> replay_container_frame_;
   std::vector<double> replay_container_time_;
   double replay_frame_rate = 0;
@@ -220,6 +220,8 @@ class Monitor {
   bool is_replay_fast_ = false;
   bool is_replay_super_fast_ = false;
   bool is_replay_backward_ = false;
+
+  int filter_team_id_ = -1; // -1 表示显示所有队伍，正整数表示只显示特定队伍
 
   /**
    * @brief Transmitter for receiving TeamInfo through UDP

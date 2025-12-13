@@ -14,14 +14,12 @@
 
 #include <chrono> // 修改：添加 <chrono> 用于替换 ros::Time
 #include <thread> // 修改：添加 <thread> 用于替换 ros::Rate
-// --- [新增] 1. 引入必要的头文件 ---
 #include <unordered_set>
 #include <cmath> //用于 fmod 等数学运算
 
-// --- [新增] 2. 定义辅助函数 (放在 namespace dmonitor 之前) ---
-
+// 定义辅助函数 
 // 辅助函数：翻转单个 Vector3 (x, y 取反，z 旋转 180度)
-// 注意：这里假设你的 dmsgs 使用的是 geometry_msgs/Vector3 或具有类似 x,y,z 结构的类型
+
 template <typename T>
 void mirrorVector3(T& vec) {
     vec.x *= -1;
@@ -44,7 +42,6 @@ void mirrorAllVec3s(dmsgs::TeamInfo& info) {
 }
 
 // 辅助函数：判断机器人是否属于“左侧队伍”
-// 你需要根据你的实际情况修改这些 ID
 bool inLeftTeam(int robot_id) {
     static const std::unordered_set<int> left_team_ids = {1, 2, 3, 4, 5, 6};
     return left_team_ids.find(robot_id) != left_team_ids.end();
@@ -76,12 +73,32 @@ Monitor::Monitor(const std::string &binary_path, const int &camera_device,
       is_quiet_mode_(quiet_mode) {
   // Load font and logo
   std::string binary_dir = dmonitor::util::dirname(binary_path);
-  fmt::print(stdout, "Loading font from {}\n", binary_dir); // 修改：ROS_INFO("Loading font from %s", binary_dir.c_str());
+  fmt::print(stdout, "Loading font from {}\n", binary_dir); 
   std::string font_path = binary_dir + "/font.ttf";
   if (!font_.loadFromFile(font_path)) {
     throw std::logic_error("failed to load font");
   }
   std::string img_path = binary_path + "logo.png";
+
+  // =================读取 config.json =================
+  std::string config_path = binary_dir + "/config.json";
+  std::ifstream config_file(config_path);
+  if (config_file.is_open()) {
+      Json::Reader reader;
+      Json::Value root;
+      if (reader.parse(config_file, root)) {
+          // 读取 team_id，默认为 -1 (表示显示所有)
+          filter_team_id_ = root.get("team_id", -1).asInt();
+          std::cout << "[Config] Loaded config.json. Filtering for Team ID: " << filter_team_id_ << std::endl;
+      } else {
+          std::cerr << "[Config] Failed to parse config.json!" << std::endl;
+      }
+      config_file.close();
+  } else {
+      std::cout << "[Config] No config.json found at " << config_path << ", showing ALL teams." << std::endl;
+      filter_team_id_ = -1; // 确保默认值正确
+  }
+  // ==========================================================
 
   // Create window
   window_height_ = static_cast<unsigned int>(window_width_ / window_ratio);
@@ -98,7 +115,7 @@ Monitor::Monitor(const std::string &binary_path, const int &camera_device,
   transmitter_->addRawRecv(
       dconstant::network::TeamInfoBroadcastAddress,
       [this](void *buffer, std::size_t size) {
-        // ========== 【新增】调试打印 ==========
+        // ==========调试打印 ==========
         // 只要收到任何数据包，就打印出来
         std::cout << "[DEBUG] Received packet! Size: " << size << std::endl; 
         // ====================================
@@ -107,7 +124,7 @@ Monitor::Monitor(const std::string &binary_path, const int &camera_device,
           dmsgs::TeamInfo team_info = *(dmsgs::TeamInfo *)buffer;
           team_info.recv_timestamp = std::chrono::system_clock::now(); 
           
-          // ========== 【新增】如果大小匹配，确认解析成功 ==========
+          // ========== 如果大小匹配，确认解析成功 ==========
           std::cout << "[DEBUG] Valid TeamInfo received! ID: " 
                     << (int)team_info.player_number << std::endl;
           // ===================================================
@@ -420,8 +437,14 @@ void Monitor::Start() {
     std::vector<size_t> robot_outdated;
     for (const auto &it : robot_info_) {
       auto info = it.second;
+      // ================= 过滤逻辑 =================
+      // 如果设置了过滤ID，且当前机器人TeamID不匹配，直接跳过
+      if (filter_team_id_ != -1 && info.team_number != filter_team_id_) {
+          continue; 
+      }
+      // ==================================================
       auto id = info.player_number;
-      // ============ 【新增】在这里添加镜像逻辑 ============
+      // ============ 在这里添加镜像逻辑 ============
       // 这样无论是实时数据还是回放数据，画出来之前都会被处理
       bool need_mirror = is_inverted_ ^ inLeftTeam(id);
       if (need_mirror) {
@@ -615,25 +638,33 @@ void Monitor::Start() {
         text << GetColor(id);
       }
 
-      // draw text
-      switch (robot_index) {
-        case 0:
-          DrawText(text, sf::Vector2f(-600, 300), id);
-          break;
-        case 1:
-          DrawText(text, sf::Vector2f(-600, -170), id);
-          break;
-        case 2:
-          DrawText(text, sf::Vector2f(490, 300), id);
-          break;
-        case 3:
-          DrawText(text, sf::Vector2f(490, -170), id);
-          break;
-        default:
-          // not to draw
-          break;
+// draw text (自动布局逻辑 - 支持 11 个机器人)
+      // ---------------------------------------------------------
+      // 布局参数配置
+      float start_y = 350.0f;  // 第一行的起始 Y 坐标 (屏幕上方是正数)
+      float gap_y = 130.0f;    // 每个信息块的垂直间距 (根据字体大小调整)
+      float left_col_x = -600.0f; // 左列 X 坐标
+      float right_col_x = 490.0f; // 右列 X 坐标
+      int items_per_col = 6;      // 左边放 6 个，剩下的放右边
+
+      sf::Vector2f text_pos;
+      
+      if (robot_index < items_per_col) {
+          // --- 左侧列 (机器人 0-5) ---
+          text_pos.x = left_col_x;
+          text_pos.y = start_y - (robot_index * gap_y);
+      } else {
+          // --- 右侧列 (机器人 6-10) ---
+          text_pos.x = right_col_x;
+          // 右侧从 start_y 开始，减去 (index - 6) 的间距
+          text_pos.y = start_y - ((robot_index - items_per_col) * gap_y);
       }
 
+      // 只有当前显示的机器人数量不超过预设上限时才绘制 (防止屏幕溢出)
+      if (robot_index < 12) { 
+          DrawText(text, text_pos, id);
+      }
+      // ---------------------------------------------------------
       robot_index++;
     }
 
@@ -843,42 +874,47 @@ void Monitor::DrawField() {
   window_->draw(circle);
 }
 
-sf::Color Monitor::Monitor::GetColor(const int &id) {
-  sf::Color color(200, 200, 200, global_alpha_);
-  if (id == 0) {
-    // field line
-    color = sf::Color(145, 130, 116, global_alpha_);
-  } else if (id == 1) {
-    // red
-    color = sf::Color(251, 66, 56, global_alpha_);
-  } else if (id == 2) {
-    // yellow
-    color = sf::Color(251, 186, 61, global_alpha_);
-  } else if (id == 3) {
-    // green
-    color = sf::Color(120, 171, 50, global_alpha_);
-  } else if (id == 4) {
-    // blue
-    color = sf::Color(97, 158, 150, global_alpha_);
-  } else if (id == 5) {
-    // pink
-    color = sf::Color(210, 131, 154, global_alpha_);
-  } else if (id == 6) {
-    // white
-    color = sf::Color(235, 217, 178, global_alpha_);
-  } else {
-    // background
-    color = sf::Color(34, 37, 38, global_alpha_);
-  }
-  return color;
-}
 
+sf::Color Monitor::GetColor(const int &id) {
+  // ID 0 通常用于画场地的线，使用灰褐色
+  if (id == 0) {
+    return sf::Color(145, 130, 116, global_alpha_);
+  }
+
+  // 定义 11 个不同的颜色
+  static const std::vector<sf::Color> colors = {
+      sf::Color(251, 66, 56, global_alpha_),   // 1: Red (红)
+      sf::Color(251, 186, 61, global_alpha_),  // 2: Yellow (黄)
+      sf::Color(120, 171, 50, global_alpha_),  // 3: Green (绿)
+      sf::Color(97, 158, 150, global_alpha_),  // 4: Teal Blue (青蓝)
+      sf::Color(210, 131, 154, global_alpha_), // 5: Pink (粉)
+      sf::Color(235, 217, 178, global_alpha_), // 6: Beige/White (米白)
+      sf::Color(160, 32, 240, global_alpha_),  // 7: Purple (紫)
+      sf::Color(255, 140, 0, global_alpha_),   // 8: Dark Orange (深橙)
+      sf::Color(0, 255, 255, global_alpha_),   // 9: Cyan (青)
+      sf::Color(255, 0, 255, global_alpha_),   // 10: Magenta (洋红)
+      sf::Color(127, 255, 0, global_alpha_)    // 11: Chartreuse (黄绿)
+  };
+
+  // 安全检查：如果 ID 在 1-11 之间，返回对应颜色
+  if (id > 0 && id <= (int)colors.size()) {
+    return colors[id - 1];
+  }
+
+  // 如果 ID 超过 11 或者其他异常情况，返回循环颜色
+  if (id > (int)colors.size()) {
+      return colors[(id - 1) % colors.size()];
+  }
+
+  // 默认背景色 (深灰)
+  return sf::Color(34, 37, 38, global_alpha_);
+}
 void Monitor::DrawText(sfe::RichText &text, const sf::Vector2f &pos,
                        const int &id) {
   (void)id;
   double size = 0.8;
   text.set_font(font_);
-  text.set_font_size(20);
+  text.set_font_size(15);
   text.move(pos.x, -pos.y);
   text.scale(size, size);
   text.move(-3.0, -size * 20);  // 3.0 is ball circle thickness

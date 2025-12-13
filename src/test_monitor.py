@@ -62,7 +62,7 @@ class TeamInfo(ctypes.Structure):
         ("ball_global", Point3D),
         ("circle_field", Point3D),
         ("circle_global", Point3D),
-        ("goal_field", Point3D)
+        ("goal_field", Point3D),
         ("goal_global", Point3D),
         
         # --- 280~292 bytes: Quality ---
