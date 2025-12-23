@@ -446,7 +446,7 @@ void Monitor::Start() {
       auto id = info.player_number;
       // ============ 在这里添加镜像逻辑 ============
       // 这样无论是实时数据还是回放数据，画出来之前都会被处理
-      bool need_mirror = is_inverted_ ^ inLeftTeam(id);
+      bool need_mirror = is_inverted_ ^ info.attack_right ^ inLeftTeam(id);
       if (need_mirror) {
           mirrorAllVec3s(info);
       }
@@ -1139,6 +1139,7 @@ void Monitor::TeamInfofromJson(dmsgs::TeamInfo &info,
     info.final_dest.y = json_value[k++].asDouble();
     info.attack_target.x = json_value[k++].asDouble();
     info.attack_target.y = json_value[k++].asDouble();
+    info.attack_right = json_value[k++].asBool();
     info.time_since_last_kick = json_value[k++].asFloat();
     // robot state
     info.state = json_value[k++].asUInt();
@@ -1189,6 +1190,7 @@ Json::Value Monitor::TeamInfoToJson(const dmsgs::TeamInfo &info) {
   json.append(info.final_dest.y);
   json.append(info.attack_target.x);
   json.append(info.attack_target.y);
+  json.append(info.attack_right);
   json.append(info.time_since_last_kick);
   // robot state
   json.append(info.state);
