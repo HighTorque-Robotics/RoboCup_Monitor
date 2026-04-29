@@ -72,6 +72,7 @@ struct GCInfo
     uint8_t connected = 0;
     uint8_t gameType = 0;
     uint8_t state = 0; // 将使用 STATE_... 枚举
+    uint8_t stopped = 0; // 新增：匹配机器人的 bool stopped
     uint8_t firstHalf = 0;
     uint8_t kickoff = 0;
     uint8_t secondaryState = 0; // 将使用 STATE2_... 枚举

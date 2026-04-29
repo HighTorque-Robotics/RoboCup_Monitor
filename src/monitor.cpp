@@ -115,33 +115,41 @@ Monitor::Monitor(const std::string &binary_path, const int &camera_device,
   transmitter_->addRawRecv(
       dconstant::network::TeamInfoBroadcastAddress,
       [this](void *buffer, std::size_t size) {
-        // ==========调试打印 ==========
-        // 只要收到任何数据包，就打印出来
+        // ==========调试打印：所有收到的包都打印基础大小==========
         std::cout << "[DEBUG] Received packet! Size: " << size << std::endl; 
-        // ====================================
 
-        if (!is_replay_ && size == sizeof(dmsgs::TeamInfo)) {
-          dmsgs::TeamInfo team_info = *(dmsgs::TeamInfo *)buffer;
+        // 初始化变量，避免重复解析
+        bool is_valid = !is_replay_ && size == sizeof(dmsgs::TeamInfo);
+        dmsgs::TeamInfo team_info; // 提前定义，仅在有效时赋值
+        
+        if (is_valid) {
+          // 仅当非回放+大小匹配时，解析数据包
+          team_info = *(dmsgs::TeamInfo *)buffer;
           team_info.recv_timestamp = std::chrono::system_clock::now(); 
           
-          // ========== 如果大小匹配，确认解析成功 ==========
-          std::cout << "[DEBUG] Valid TeamInfo received! ID: " 
-                    << (int)team_info.player_number << std::endl;
-          // ===================================================
+          // ========== 打印完整的机器人原始信息 ==========
+          std::cout << "[DEBUG] Valid TeamInfo received! "
+                    << "机器人ID: " << (int)team_info.player_number << " | "
+                    << "队伍ID: " << (int)team_info.team_number << " | "
+                    << "原始坐标(x,y): (" << std::fixed << std::setprecision(2) 
+                    << team_info.robot_pos.x << ", " << team_info.robot_pos.y << ") | "
+                    << "朝向(z): " << std::fixed << std::setprecision(1) << team_info.robot_pos.z 
+                    << std::endl;
+
+          // ========== 更新机器人信息表（后续加锁，先验证打印） ==========
+          robot_info_[team_info.player_number] = team_info;
+          is_update_ = true;
+
         } else {
-             // 如果大小不对，打印出来看看是多少
-             if(size != sizeof(dmsgs::TeamInfo)) {
-                 std::cout << "[DEBUG] Size mismatch! Expected: " << sizeof(dmsgs::TeamInfo) 
-                           << " Got: " << size << std::endl;
-             }
-        }
-      
-        if (!is_replay_ && size == sizeof(dmsgs::TeamInfo)) {
-          dmsgs::TeamInfo team_info = *(dmsgs::TeamInfo *)buffer;
-          team_info.recv_timestamp = std::chrono::system_clock::now(); // 修改：team_info.recv_timestamp = ros::Time::now();
-          robot_info_[team_info.player_number] = team_info;  // 或者 team_info.player_number - 1
-            
-          is_update_ = true;  // 确保这行也存在。
+          // 处理无效包（回放模式 或 大小不匹配）
+          if (is_replay_) {
+            std::cout << "[DEBUG] Replay mode, skip UDP data parsing" << std::endl;
+          } else if (size != sizeof(dmsgs::TeamInfo)) {
+            std::cout << "[DEBUG] Size mismatch! "
+                      << "Expected: " << sizeof(dmsgs::TeamInfo) 
+                      << " Got: " << size 
+                      << " → 无法解析为TeamInfo" << std::endl;
+          }
         }
       });
   transmitter_->startService();
